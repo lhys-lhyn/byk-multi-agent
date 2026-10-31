@@ -138,6 +138,9 @@ const submitAdd = (root) => {
   return bs.filter((b) => !b.props.disabled)[0] || bs[0]
 }
 const inputs = (root) => byClass(root, 'byk-set-input')
+// 新增 7 个字段后不再靠下标取控件：每个控件都带 data-field，按字段名定位更稳。
+const fieldCtl = (root, key) => collect(root, (n) => n.props && n.props['data-field'] === key)[0]
+const controls = (root) => collect(root, (n) => n.props && typeof n.props['data-field'] === 'string')
 
 const ROWS = [
   { id: 'code', name: '代码助手', enabled: true, origin: 'builtin',
@@ -173,6 +176,47 @@ await it('纯函数：id 校验 / 重复拦截 / 空名称 / 请求体形状', a
   assert.deepEqual(T.crudBody('update-role', 'vision', { backend: 'local-extract' }),
     { action: 'update-role', roleId: 'vision', fields: { backend: 'local-extract' } })
   assert.deepEqual(T.crudBody('remove-role', 'translate'), { action: 'remove-role', roleId: 'translate' })
+  // —— 新增 7 字段：取值域、可清空语义、中文校验文案 ——
+  assert.deepEqual(T.SANDBOX_OPTIONS, ['workspace-write', 'danger-full-access'], 'sandbox 取值域要与宿主 lib/assistants.js / routing.js 一致')
+  assert.deepEqual(T.cleanFields({ persona: '   ', persona_subagent: '', color: '', note: ' x ' }),
+    { persona: '', persona_subagent: '', color: '', note: 'x' }, '可清空字段的空串必须保留')
+  assert.deepEqual(T.cleanFields({ description: '  ', provider: '' }), {}, '其余字段空串仍然是「不修改」')
+  for (const bad of ['0', '-3', '1.5', 'abc']) {
+    const r = T.validateDraft({ mode: 'edit', id: 'ok-id', name: 'x', fields: { timeout_s: bad } })
+    assert.equal(r.ok, false, 'timeout_s=' + JSON.stringify(bad) + ' 应被拦下')
+    assert.ok(r.error.includes('超时秒数必须是正整数'), '中文可读文案：' + r.error)
+  }
+  assert.deepEqual(T.validateDraft({ mode: 'edit', id: 'ok-id', name: 'x', fields: { timeout_s: '1800' } }).fields,
+    { timeout_s: 1800 }, 'timeout_s 提交前要转成数字')
+  // —— 成本上限：max_output_tokens 正整数、daily_budget_cny 正数，0 = 不限制 ——
+  const badMax = T.validateDraft({ mode: 'edit', id: 'ok-id', name: 'x', fields: { max_output_tokens: '1.5' } })
+  assert.equal(badMax.ok, false)
+  assert.ok(badMax.error.includes('max_output_tokens 必须是正整数'), '中文可读文案：' + badMax.error)
+  const badDaily = T.validateDraft({ mode: 'edit', id: 'ok-id', name: 'x', fields: { daily_budget_cny: '-1' } })
+  assert.equal(badDaily.ok, false)
+  assert.ok(badDaily.error.includes('daily_budget_cny 必须是正数'), '中文可读文案：' + badDaily.error)
+  assert.deepEqual(T.validateDraft({ mode: 'edit', id: 'ok-id', name: 'x', fields: { max_output_tokens: '0' } }).fields,
+    { max_output_tokens: 0 }, '0 必须被接受并转成数字（= 不限制）')
+  assert.deepEqual(T.validateDraft({ mode: 'edit', id: 'ok-id', name: 'x', fields: { daily_budget_cny: '2.5' } }).fields,
+    { daily_budget_cny: 2.5 }, '每日预算允许小数')
+  assert.deepEqual(T.changedFields({ max_output_tokens: '0', daily_budget_cny: '2.5' }, { max_output_tokens: '0', daily_budget_cny: '2.5' }),
+    {}, '成本上限没改过就不提交')
+  assert.deepEqual(T.changedFields({ max_output_tokens: '0' }, { max_output_tokens: '1000' }),
+    { max_output_tokens: '0' }, '从有限上限改回 0（不限制）必须提交')
+  const badColor = T.validateDraft({ mode: 'edit', id: 'ok-id', name: 'x', fields: { color: 'blue' } })
+  assert.equal(badColor.ok, false)
+  assert.ok(badColor.error.includes('颜色请填写 #rrggbb 形式'), '中文可读文案：' + badColor.error)
+  assert.equal(T.validateDraft({ mode: 'edit', id: 'ok-id', name: 'x', fields: { color: '#3b82f6' } }).ok, true)
+  const badSandbox = T.validateDraft({ mode: 'edit', id: 'ok-id', name: 'x', fields: { sandbox: 'read-only' } })
+  assert.equal(badSandbox.ok, false)
+  assert.ok(badSandbox.error.includes('沙箱模式只能选'), '中文可读文案：' + badSandbox.error)
+  assert.deepEqual(T.crudBody('update-role', 'code', { persona: '', persona_subagent: '', note: '' }),
+    { action: 'update-role', roleId: 'code', fields: { persona: '', persona_subagent: '', note: '' } },
+    '清空 persona 等字段必须真的进请求体')
+  assert.deepEqual(T.changedFields(
+    { persona: 'P', note: '', sandbox: 'workspace-write', name: 'x' },
+    { persona: 'P', note: '旧备注', sandbox: 'workspace-write', name: 'y' }),
+    { note: '', name: 'x' }, '没改过的可选字段不提交；清空算改过')
   assert.equal(T.isBuiltinOrigin('builtin'), true)
   assert.equal(T.isBuiltinOrigin('builtin+overlay'), true)
   assert.equal(T.isBuiltinOrigin('overlay'), false)
@@ -235,9 +279,30 @@ await it('编辑提交：请求形状是 update-role + roleId + fields，成功�
   buttons(tree, '编辑')[0].props.onClick()
   tree = render()
   let fields = inputs(tree)
-  assert.equal(fields.length, 6, '编辑表单：name/description/backend/provider/model/reasoningEffort')
-  assert.equal(fields[0].props.value, '代码助手', '名称要用当前值预填')
-  fields[4].props.onChange({ target: { value: 'deepseek-v4' } })
+  // 输出风格给「个性与风格」又加了两个下拉 + 一个勾选：个性与风格 2 -> 5，总数 17 -> 20。
+  assert.equal(controls(tree).length, 20, '编辑表单：基础信息 4 + 个性与风格 5 + 工具与成本 11')
+  assert.ok(text(tree).includes('基础信息'), '要有「基础信息」分区标题')
+  assert.ok(text(tree).includes('个性与风格'), '要有「个性与风格」分区标题')
+  assert.ok(text(tree).includes('工具与成本'), '要有「工具与成本」分区标题')
+  assert.equal(fieldCtl(tree, 'name').props.value, '代码助手', '名称要用当前值预填')
+  assert.equal(fieldCtl(tree, 'persona').type, 'textarea', 'persona 必须是多行文本域')
+  assert.equal(fieldCtl(tree, 'persona').props.placeholder, '该助手的人格提示词，会覆盖默认人格')
+  assert.equal(fieldCtl(tree, 'persona_subagent').type, 'textarea', 'persona_subagent 必须是多行文本域')
+  assert.equal(fieldCtl(tree, 'persona_subagent').props.placeholder, '只对子智能体生效的人格提示词，留空则继承 persona')
+  assert.equal(fieldCtl(tree, 'sandbox').type, 'select', 'sandbox 必须是下拉框')
+  assert.deepEqual(fieldCtl(tree, 'sandbox').children[0].map((c) => c.props.value),
+    ['workspace-write', 'danger-full-access'], 'sandbox 选项必须是宿主的合法取值')
+  assert.equal(fieldCtl(tree, 'timeout_s').props.type, 'number', 'timeout_s 必须是数字输入')
+  assert.equal(fieldCtl(tree, 'max_output_tokens').props.type, 'number', 'max_output_tokens 必须是数字输入')
+  assert.equal(fieldCtl(tree, 'max_output_tokens').props.min, 0, 'max_output_tokens 允许 0（= 不限制）')
+  assert.equal(fieldCtl(tree, 'max_output_tokens').props.step, 1, 'max_output_tokens 只收整数')
+  assert.equal(fieldCtl(tree, 'daily_budget_cny').props.type, 'number', 'daily_budget_cny 必须是数字输入')
+  assert.equal(fieldCtl(tree, 'daily_budget_cny').props.min, 0, 'daily_budget_cny 允许 0（= 不限制）')
+  assert.equal(fieldCtl(tree, 'daily_budget_cny').props.step, 0.01, 'daily_budget_cny 允许两位小数')
+  assert.equal(fieldCtl(tree, 'label').props.type, 'text', 'label 是短文本框')
+  assert.equal(fieldCtl(tree, 'color').props.type, 'text', 'color 是文本框')
+  assert.equal(fieldCtl(tree, 'note').props.type, 'text', 'note 是文本框')
+  fieldCtl(tree, 'model').props.onChange({ target: { value: 'deepseek-v4' } })
   tree = render()
   const before = fetchCalls.length
   buttons(tree, '保存')[0].props.onClick()
@@ -252,6 +317,50 @@ await it('编辑提交：请求形状是 update-role + roleId + fields，成功�
   tree = render()
   assert.ok(!text(tree).includes('update-role'), '请求体不该漏到界面上')
 })
+await it('编辑：清空 persona 会显式提交空串（能真的清掉），不是「不修改」', async () => {
+  scenario()
+  reply = listReply(ROWS.map((r) => r.id === 'code' ? Object.assign({}, r, { persona: '你是一名严谨的代码审查员' }) : r))
+  render()
+  await flush()
+  let tree = render()
+  buttons(tree, '编辑')[0].props.onClick()
+  tree = render()
+  assert.equal(fieldCtl(tree, 'persona').props.value, '你是一名严谨的代码审查员', 'persona 要用当前值预填')
+  fieldCtl(tree, 'persona').props.onChange({ target: { value: '' } })
+  tree = render()
+  const before = fetchCalls.length
+  buttons(tree, '保存')[0].props.onClick()
+  await flush()
+  const sent = fetchCalls[before]
+  assert.equal(sent.body.fields.persona, '', '清空 persona 必须显式发空串，宿主浅合并才会真的清掉')
+})
+
+await it('编辑：非法 timeout_s / color 用中文提示拦下，且一个请求都不发', async () => {
+  scenario()
+  reply = listReply(ROWS)
+  render()
+  await flush()
+  let tree = render()
+  buttons(tree, '编辑')[0].props.onClick()
+  tree = render()
+  fieldCtl(tree, 'timeout_s').props.onChange({ target: { value: '0' } })
+  tree = render()
+  let before = fetchCalls.length
+  buttons(tree, '保存')[0].props.onClick()
+  tree = render()
+  assert.equal(fetchCalls.length, before, '超时非法不许发请求')
+  assert.ok(text(tree).includes('超时秒数必须是正整数'), '要给出中文可读提示：' + text(tree).slice(-200))
+  fieldCtl(tree, 'timeout_s').props.onChange({ target: { value: '1800' } })
+  tree = render()
+  fieldCtl(tree, 'color').props.onChange({ target: { value: 'blue' } })
+  tree = render()
+  before = fetchCalls.length
+  buttons(tree, '保存')[0].props.onClick()
+  tree = render()
+  assert.equal(fetchCalls.length, before, '颜色非法不许发请求')
+  assert.ok(text(tree).includes('颜色请填写 #rrggbb 形式'), '要给出中文可读提示：' + text(tree).slice(-200))
+})
+
 function expectedListCall(calls, from) {
   return calls.slice(from + 1).some((c) => c.body.action === 'list')
 }
@@ -264,11 +373,9 @@ await it('新增：非法 id 被本地拦下，且一个请求都不发', async 
   let tree = render()
   buttons(tree, '新增助手')[0].props.onClick()
   tree = render()
-  let f = inputs(tree)
-  f[0].props.onChange({ target: { value: 'Bad ID' } })
+  fieldCtl(tree, '__id').props.onChange({ target: { value: 'Bad ID' } })
   tree = render()
-  f = inputs(tree)
-  f[1].props.onChange({ target: { value: '翻译助手' } })
+  fieldCtl(tree, 'name').props.onChange({ target: { value: '翻译助手' } })
   tree = render()
   const before = fetchCalls.length
   submitAdd(tree).props.onClick()
@@ -285,12 +392,10 @@ await it('新增：id 与已有助手重复时被拦下', async () => {
   let tree = render()
   buttons(tree, '新增助手')[0].props.onClick()
   tree = render()
-  let f = inputs(tree)
-  f[0].props.onChange({ target: { value: 'code' } })
+  fieldCtl(tree, '__id').props.onChange({ target: { value: 'code' } })
   tree = render()
-  f = inputs(tree)
-  f[1].props.onChange({ target: { value: '代码助手二号' } })
-  f[2].props.onChange({ target: { value: '说明' } })
+  fieldCtl(tree, 'name').props.onChange({ target: { value: '代码助手二号' } })
+  fieldCtl(tree, 'description').props.onChange({ target: { value: '说明' } })
   tree = render()
   const before = fetchCalls.length
   submitAdd(tree).props.onClick()
@@ -307,12 +412,10 @@ await it('新增：合法提交发 add-role（fields 只带填过的项）并刷
   let tree = render()
   buttons(tree, '新增助手')[0].props.onClick()
   tree = render()
-  let f = inputs(tree)
-  f[0].props.onChange({ target: { value: 'translate2' } })
+  fieldCtl(tree, '__id').props.onChange({ target: { value: 'translate2' } })
   tree = render()
-  f = inputs(tree)
-  f[1].props.onChange({ target: { value: '翻译助手' } })
-  f[2].props.onChange({ target: { value: '把中文翻成英文' } })
+  fieldCtl(tree, 'name').props.onChange({ target: { value: '翻译助手' } })
+  fieldCtl(tree, 'description').props.onChange({ target: { value: '把中文翻成英文' } })
   tree = render()
   const before = fetchCalls.length
   submitAdd(tree).props.onClick()
@@ -320,7 +423,7 @@ await it('新增：合法提交发 add-role（fields 只带填过的项）并刷
   assert.deepEqual(fetchCalls[before].body, {
     action: 'add-role',
     roleId: 'translate2',
-    fields: { name: '翻译助手', description: '把中文翻成英文', backend: 'llm' }
+    fields: { name: '翻译助手', label: '翻译助手', description: '把中文翻成英文', backend: 'llm' }
   })
   assert.ok(expectedListCall(fetchCalls, before), '新增成功后要刷新列表')
 })

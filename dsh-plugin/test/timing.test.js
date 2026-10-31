@@ -73,17 +73,17 @@ console.log("audio -> " + formatRoute(resolveRoute("audio", { now: peakSec })));
 
 const fromReg = resolveRoute("vision", {
   now: peakSec,
-  registry: { vision: { provider: "xiaomi", model: "mimo-v2.6", persona: "P", timeout_s: 300 } },
+  registry: { vision: { provider: "xiaomi", model: "mimo-v2.6-flash", persona: "P", timeout_s: 300 } },
   config: { rolesFrom: "registry" },
 });
-assert.equal(fromReg.model, "mimo-v2.6");
+assert.equal(fromReg.model, "mimo-v2.6-flash");
 assert.equal(fromReg.persona, "P");
 assert.equal(fromReg.timeoutMs, 300000);
 console.log("rolesFrom=registry 的 vision -> " + formatRoute(fromReg) + "（persona 继承）");
 
 const stillRouted = resolveRoute("task", {
   now: peakSec,
-  registry: { task: { provider: "xiaomi", model: "mimo-v2.6", timeout_s: 1800 } },
+  registry: { task: { provider: "xiaomi", model: "mimo-v2.6-flash", timeout_s: 1800 } },
   config: { rolesFrom: "registry" },
 });
 assert.equal(stillRouted.model, "mimo-v2.6-flash");

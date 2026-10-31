@@ -1,0 +1,209 @@
+{
+  "name": "dsh-plugin-byk-agents",
+  "version": "1.8.0",
+  "archivedAt": "2026-10-31T15:37:39.073Z",
+  "source": "C:\\Projects\\byk\\dsh-plugin",
+  "fileCount": 40,
+  "files": [
+    {
+      "path": ".gitignore",
+      "bytes": 52,
+      "sha256": "2c88267399ac2228bc98472b1c524742418873d58a772eab7d02933abd261e1d"
+    },
+    {
+      "path": "agents.config.example.json",
+      "bytes": 2717,
+      "sha256": "e723928987aa0634ba64e655021b5214c302383ef92b3ab79c39a74c7e78d30f"
+    },
+    {
+      "path": "cordis.patch.yml",
+      "bytes": 814,
+      "sha256": "67aa6921cfc85d7d246604b08c27a1cc5ee7b9276e6946e5fd57a3e78616f956"
+    },
+    {
+      "path": "docs/jev-planning-spec.md",
+      "bytes": 19332,
+      "sha256": "13f030c2f8a9a3d6b0cc9d3a06be5cf2272e1f3214aa129ca2931fd6b913217c"
+    },
+    {
+      "path": "lib/asr.js",
+      "bytes": 10854,
+      "sha256": "5ff4079939dafd3be3cceeab812ac99b9aedbeca1707851ef95507b036675368"
+    },
+    {
+      "path": "lib/assistants.js",
+      "bytes": 38986,
+      "sha256": "2000b2a8e155c1944f5f7def9f34f48a6fb8bde1e5d6f7ae30f7c15798393db3"
+    },
+    {
+      "path": "lib/audio-guard.js",
+      "bytes": 13543,
+      "sha256": "fd66557fc5fdc4cddfa8beaa03c6a260f39ee410cc4a3d31ae9569d6ffc99428"
+    },
+    {
+      "path": "lib/bg.js",
+      "bytes": 4763,
+      "sha256": "a0580cf4e873a9483d8c9737f9f099c601686ac9e1f9bef8f0979431c3651e33"
+    },
+    {
+      "path": "lib/client.js",
+      "bytes": 100203,
+      "sha256": "cc3499bf96996c6b1bdaab3fafc055b3dfc12d587548870c4e505cb43ce8a14b"
+    },
+    {
+      "path": "lib/index.js",
+      "bytes": 108161,
+      "sha256": "8d320abcde072f4bbad3a34bfa294538a79bbf0bb17c9befd4440c0d045cdeeb"
+    },
+    {
+      "path": "lib/jev.js",
+      "bytes": 20683,
+      "sha256": "01df759f96b66061829e3a7133ded85abf4d6b9b1b879fbc55e060f525d44a00"
+    },
+    {
+      "path": "lib/local-extract.js",
+      "bytes": 15134,
+      "sha256": "52884fd0fd340de17a1a8c7ebe1f3e417f59498672027cd5c60b90c9f048360b"
+    },
+    {
+      "path": "lib/mood.js",
+      "bytes": 8648,
+      "sha256": "d06cb515d4e9a8f761305ea4ad30d39a34ae8a8f0e0c0bb05b176784b1b9da48"
+    },
+    {
+      "path": "lib/plan.js",
+      "bytes": 12376,
+      "sha256": "025c00c7d80ba8a2db4ad0faff9676afd39bfb1d5f1cba5c69f36c151c685c87"
+    },
+    {
+      "path": "lib/pricing.js",
+      "bytes": 2581,
+      "sha256": "842a15100df0c85ef3fad27b65122bd41ecb430b6f8370eeb0f850a0c7d0c3c4"
+    },
+    {
+      "path": "lib/routing.js",
+      "bytes": 24467,
+      "sha256": "81dd5f9de595fab834a9b4130dddc6dd69e3927959b772e412d8146485e1e1a3"
+    },
+    {
+      "path": "lib/sandbox-heal.js",
+      "bytes": 8741,
+      "sha256": "52fdb2b43eb67723cdd126e5eb016937558d03431cb2574dc3c3a4c3f8167221"
+    },
+    {
+      "path": "lib/settings-channel.js",
+      "bytes": 13692,
+      "sha256": "6e9622ef64f83b74d282335119d7e32973b293d5ea969b62abd96e81f1f1bebb"
+    },
+    {
+      "path": "lib/timing.js",
+      "bytes": 4341,
+      "sha256": "7278312ac6b200adfc36216753a14a0e60cfce8adb171d0c2ae1e658c473bd70"
+    },
+    {
+      "path": "lib/usage.js",
+      "bytes": 18567,
+      "sha256": "6cdcc85b69dc584585f018211b22643ad48553f2592b1225b887e5fa3fce02d9"
+    },
+    {
+      "path": "package.json",
+      "bytes": 1782,
+      "sha256": "20f4d7e38776036068f2491e2b1d86027bc53fc5456cd90ae8c9e2f5474da4b7"
+    },
+    {
+      "path": "readme.md",
+      "bytes": 29243,
+      "sha256": "a3a4b687b78f899cac9e69ae873af250ba77c9a2d634fd7e49f2b720cba91fb9"
+    },
+    {
+      "path": "scripts/asr-mimo.mjs",
+      "bytes": 1707,
+      "sha256": "6828bf159112a1d47db64093b49739cb3c72f4f94bce68c66cf34676ec4e9395"
+    },
+    {
+      "path": "test/assistants-integration.test.js",
+      "bytes": 6570,
+      "sha256": "35ac831bff6109fcea76aeee34a83b428d321f32e896ea6bf65d4a98639ae63b"
+    },
+    {
+      "path": "test/assistants.test.js",
+      "bytes": 12850,
+      "sha256": "f0beb5f0fb4c120ada70c96d080a9f54df9c22a129e0a88e1c3f12ca78e41509"
+    },
+    {
+      "path": "test/bg.test.js",
+      "bytes": 4351,
+      "sha256": "100c5dd510e02fde1a871f813717db5bda5159bebff33ab2e2700d6eb74faa57"
+    },
+    {
+      "path": "test/budget.test.js",
+      "bytes": 11270,
+      "sha256": "6ca27d17d4976a1b5d2e1f80163d3e1221f7eab7622b8c1a60c4ac8a132987e2"
+    },
+    {
+      "path": "test/client-approval.test.js",
+      "bytes": 18122,
+      "sha256": "3ff66c71e935ed426cd56447a1a213ea053eebee6fefe3e8db96172d338c552d"
+    },
+    {
+      "path": "test/heal.test.js",
+      "bytes": 3221,
+      "sha256": "6841f550f22e5f625db01434942bb6bb2019c1b8418fad6201cac1ef42d02396"
+    },
+    {
+      "path": "test/jev.test.js",
+      "bytes": 19949,
+      "sha256": "a4514c55b53cc7e6d9f2ac813e087b45fa45c20f4fce6d18be802c052624a22a"
+    },
+    {
+      "path": "test/mood.test.js",
+      "bytes": 14268,
+      "sha256": "4591c9152d37b252f0e7463b7cd722b535fd9a0b8c0522a707bd2570111ff8a6"
+    },
+    {
+      "path": "test/plan.test.js",
+      "bytes": 4984,
+      "sha256": "0ae5b85382ab65899a352df13c0136ffa7c9e6b9f96b88d907f7731d8889717b"
+    },
+    {
+      "path": "test/routing-local.test.js",
+      "bytes": 20613,
+      "sha256": "1bc6eed03dc399af2dfe953aad8102f9f64dddffd6e4f9bf22fc08eb9c194d76"
+    },
+    {
+      "path": "test/run-smoke.mjs",
+      "bytes": 2975,
+      "sha256": "6bc76782735bf88ce2cd8fa3b774bdc2dc94b22feb09153fd117b3cca2c1f5bc"
+    },
+    {
+      "path": "test/settings-channel.test.js",
+      "bytes": 17363,
+      "sha256": "9454c405063349df1ccff1d619d3b7d5970c834e077fc99c28a51269c6ca1d9c"
+    },
+    {
+      "path": "test/settings-crud.test.js",
+      "bytes": 24519,
+      "sha256": "3cbad4eb04bf6d1b32aabd5b87526c334c28364d6a982a0d47a401570b8fd541"
+    },
+    {
+      "path": "test/smoke.test.js",
+      "bytes": 27776,
+      "sha256": "253892a66bab387a9a0a11d25a498f63974b1c37d91c5af5e92c353571e3f399"
+    },
+    {
+      "path": "test/style.test.js",
+      "bytes": 19790,
+      "sha256": "449f647d0a87f7ce70fa578b4e118eb4b55f32804dd957430cc8137ef73c60ed"
+    },
+    {
+      "path": "test/timing.test.js",
+      "bytes": 6673,
+      "sha256": "12292ba947e8667df6e705d7c6baf85c08165bed88f4fc9e26f73462cf645f16"
+    },
+    {
+      "path": "test/tool-filter.test.js",
+      "bytes": 14319,
+      "sha256": "4f531fafbf7ba30246c1cc808b509bd12ab67e2623ef1b6daabe9ea33d073883"
+    }
+  ]
+}

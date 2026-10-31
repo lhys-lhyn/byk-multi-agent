@@ -435,8 +435,40 @@ window.__ModuleLoader__.load({
     const ROLE_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/
     /** backend 取值域，与宿主 lib/routing.js:40 的 BACKENDS 逐字一致。 */
     const BACKEND_OPTIONS = ['llm', 'asr', 'local', 'local-extract']
-    /** 表单里可编辑的自由文本字段（backend 走下拉，开关走 set-enabled，都不在其中）。 */
-    const EDITABLE_FIELDS = ['name', 'description', 'backend', 'provider', 'model', 'reasoningEffort']
+    /**
+     * sandbox 取值域：宿主 lib/assistants.js 的 ROLE_DEFAULTS.sandbox 是 workspace-write，
+     * lib/routing.js 的 DEFAULT_ROLES 与 byk/config.py 的注释（dsh_runner 按
+     * DSH_PERMISSION_MODE 透传）都只认 workspace-write | danger-full-access 这两个值。
+     * 不凭空加 read-only 之类宿主代码里没出现过的取值。
+     */
+    const SANDBOX_OPTIONS = ['workspace-write', 'danger-full-access']
+    const SANDBOX_DEFAULT = 'workspace-write'
+    /** 空串 / 空数组有语义的字段：空 = 明确清掉覆盖层里的这一项，cleanFields 不能当「不修改」丢掉。 */
+    // 成本上限也是可清空字段：0 是用户明确要表达的「不限制」，不能被当成"没改"丢掉。
+    // 输出风格三项也是可清空字段：下拉选回「不设置」、取消勾选 = 明确清掉覆盖层里的这一项。
+    const CLEARABLE_FIELDS = ['persona', 'persona_subagent', 'color', 'note', 'tools_allow', 'tools_deny', 'max_output_tokens', 'daily_budget_cny', 'style_language', 'style_detail', 'style_lead_conclusion']
+    /** 输出风格：空串 = 不设置（不干预）。取值域与宿主 lib/assistants.js 的 PATCH_ENUM_FIELDS 一致。 */
+    const STYLE_LANGUAGE_OPTIONS = ['', 'zh', 'en']
+    const STYLE_LANGUAGE_TEXT = { '': '（不设置）', zh: '中文', en: '英文' }
+    const STYLE_DETAIL_OPTIONS = ['', 'brief', 'standard', 'detailed']
+    const STYLE_DETAIL_TEXT = { '': '（不设置）', brief: '简要', standard: '标准', detailed: '详细' }
+    /** 工具名单：宿主存字符串数组，表单里存「逗号或换行分隔」的文本。 */
+    const TOOL_LIST_FIELDS = ['tools_allow', 'tools_deny']
+    /**
+     * 只在「用户真的改过」时才进请求体的可选字段：没动过的不提交
+     * （不往覆盖层里写一堆没意义的键，也不误伤宿主默认值）；
+     * 改成空串 / 空数组算改过（清空必须能生效）。
+     */
+    const OPTIONAL_FIELDS = ['persona', 'persona_subagent', 'sandbox', 'timeout_s', 'max_output_tokens', 'daily_budget_cny', 'label', 'color', 'note', 'style_language', 'style_detail', 'style_lead_conclusion'].concat(TOOL_LIST_FIELDS)
+    /** 表单里可编辑的字段（开关走 set-enabled，不在其中）。 */
+    const EDITABLE_FIELDS = [
+      'name', 'label', 'description', 'color',
+      'persona', 'persona_subagent',
+      'backend', 'provider', 'model', 'reasoningEffort', 'sandbox', 'timeout_s',
+      'max_output_tokens', 'daily_budget_cny', 'note',
+      'style_language', 'style_detail', 'style_lead_conclusion',
+      'tools_allow', 'tools_deny'
+    ]
 
     /** 内置角色（含被覆盖层改过的内置角色）不可删除，只能停用。origin 来自宿主 explainPath 的 source。 */
     function isBuiltinOrigin(origin) {
@@ -444,7 +476,41 @@ window.__ModuleLoader__.load({
       return s.indexOf('builtin') === 0
     }
 
-    /** 修剪字符串字段、丢掉空串（空串 = 「这一项不改」，因为宿主 update-role 是浅合并）。 */
+    /**
+     * 「逗号或换行分隔」的工具名单文本 -> 去重后的字符串数组。纯函数。
+     * 中英文逗号、分号、换行都当分隔符（工具名里不会出现这些字符）；
+     * 已经是数组的输入也走同一套归一（去空白、去重），这样"回填后没改过"能被 changedFields 认出来。
+     */
+    function toolList(value) {
+      const parts = Array.isArray(value)
+        ? value
+        : String(value === undefined || value === null ? '' : value).split(/[,，;；\n\r]+/)
+      const out = []
+      for (let i = 0; i < parts.length; i++) {
+        const item = parts[i]
+        // 非字符串元素原样留下，交给 validateDraft 报中文错（不在归一阶段悄悄"修好"）。
+        if (typeof item !== 'string') { out.push(item); continue }
+        const v = item.trim()
+        if (v !== '' && out.indexOf(v) < 0) out.push(v)
+      }
+      return out
+    }
+
+    /** 提交前把两个工具名单文本转成数组，其余字段原样带走。纯函数。 */
+    function withToolLists(fields) {
+      const out = {}
+      const src = fields && typeof fields === 'object' ? fields : {}
+      for (const k of Object.keys(src)) out[k] = src[k]
+      for (const k of TOOL_LIST_FIELDS) if (out[k] !== undefined) out[k] = toolList(out[k])
+      return out
+    }
+
+    /**
+     * 修剪字符串字段。空串在宿主 update-role 的浅合并语义里是「这一项不改」，所以默认丢掉；
+     * 但 CLEARABLE_FIELDS（persona / persona_subagent / color / note / tools_allow / tools_deny）
+     * 的空串或空数组是用户明确要清空，必须原样发出去 —— 否则界面上把人格提示词或工具名单删空、
+     * 保存后又变回原值，等于清不掉。
+     */
     function cleanFields(fields) {
       const out = {}
       const src = fields && typeof fields === 'object' ? fields : {}
@@ -454,14 +520,21 @@ window.__ModuleLoader__.load({
         if (typeof v === 'string') {
           const t = v.trim()
           if (t !== '') out[key] = t
+          else if (CLEARABLE_FIELDS.indexOf(key) >= 0) out[key] = ''
         } else if (typeof v === 'boolean' || typeof v === 'number') {
           out[key] = v
+        } else if (Array.isArray(v)) {
+          // 工具名单是字符串数组：空数组 = 明确清空，与可清空字段的空串同义，必须原样发出去。
+          if (CLEARABLE_FIELDS.indexOf(key) >= 0) out[key] = toolList(v)
         }
       }
       return out
     }
 
-    /** 发请求之前的本地校验：非法 id / 重复 id / 空名称都在这里拦下，不指望宿主兜底。 */
+    /**
+     * 发请求之前的本地校验：非法 id / 重复 id / 空名称 / 新增字段格式都在这里拦下，
+     * 不指望宿主兜底。所有提示都是中文可读文案，不把宿主的英文报错直接甩给用户。
+     */
     function validateDraft(input) {
       const it = input && typeof input === 'object' ? input : {}
       const mode = String(it.mode || 'add')
@@ -481,21 +554,120 @@ window.__ModuleLoader__.load({
       }
       const fields = cleanFields(it.fields)
       if (Object.keys(fields).length === 0) return { ok: false, error: '没有要提交的改动' }
+      // 标签是名称的别名（宿主 normalizePatch 把 label 归一成 name）：以标签为准，保证两者一致。
+      if (fields.label !== undefined && fields.label !== '') fields.name = fields.label
+      // 数字输入框读出来是字符串，提交前转成数字（宿主 PATCH_NUMBER_FIELDS 只接受数字）。
+      if (fields.timeout_s !== undefined) {
+        const raw = String(fields.timeout_s).trim()
+        if (!/^\d+$/.test(raw) || Number(raw) <= 0) {
+          return { ok: false, error: '超时秒数必须是正整数（单位：秒，例如 1800）' }
+        }
+        const n = Number(raw)
+        if (!Number.isSafeInteger(n)) {
+          return { ok: false, error: '超时秒数太大了，请填写一个合理的正整数（单位：秒）' }
+        }
+        fields.timeout_s = n
+      }
+      // 成本上限：0 = 不限制（明确允许），其余按「正整数 / 正数」校验。
+      const numericChecks = [
+        { key: 'max_output_tokens', integer: true, message: 'max_output_tokens 必须是正整数（0 表示不限制）' },
+        { key: 'daily_budget_cny', integer: false, message: 'daily_budget_cny 必须是正数（0 表示不限制）' }
+      ]
+      for (let i = 0; i < numericChecks.length; i++) {
+        const rule = numericChecks[i]
+        if (fields[rule.key] === undefined) continue
+        const raw = String(fields[rule.key]).trim()
+        if (raw === '' || !/^\d+(\.\d+)?$/.test(raw)) return { ok: false, error: rule.message }
+        const n = Number(raw)
+        if (!Number.isFinite(n) || n < 0) return { ok: false, error: rule.message }
+        if (rule.integer && !Number.isInteger(n)) return { ok: false, error: rule.message }
+        if (!Number.isSafeInteger(Math.round(n * 1000000))) {
+          return { ok: false, error: '数值太大了，请填一个合理的值' }
+        }
+        fields[rule.key] = n
+      }
+      if (fields.color !== undefined && fields.color !== '' && !/^#[0-9a-fA-F]{6}$/.test(fields.color)) {
+        return { ok: false, error: '颜色请填写 #rrggbb 形式（例如 #3b82f6）' }
+      }
+      if (fields.sandbox !== undefined && SANDBOX_OPTIONS.indexOf(fields.sandbox) < 0) {
+        return { ok: false, error: '沙箱模式只能选「只能写工作区」或「完全访问」，当前填的是「' + fields.sandbox + '」' }
+      }
+      // 输出风格：下拉框只给合法选项，这里再按同一套白名单拦一次（空串 = 不设置，合法）。
+      const styleEnums = [
+        { key: 'style_language', allowed: STYLE_LANGUAGE_OPTIONS, message: '输出语言只能选「中文（zh）」或「英文（en）」' },
+        { key: 'style_detail', allowed: STYLE_DETAIL_OPTIONS, message: '详略程度只能选「简要（brief）/ 标准（standard）/ 详细（detailed）」' }
+      ]
+      for (let i = 0; i < styleEnums.length; i++) {
+        const rule = styleEnums[i]
+        if (fields[rule.key] === undefined) continue
+        if (rule.allowed.indexOf(String(fields[rule.key])) < 0) {
+          return { ok: false, error: rule.message + '，当前填的是「' + String(fields[rule.key]) + '」' }
+        }
+      }
+      if (fields.style_lead_conclusion !== undefined && typeof fields.style_lead_conclusion !== 'boolean') {
+        return { ok: false, error: '结论前置只能是勾选 / 不勾选（true / false）' }
+      }
+      // 工具名单：宿主只接受「非空字符串数组」，这里先按同一套规则拦一遍（文案与宿主一致）。
+      for (const key of TOOL_LIST_FIELDS) {
+        const list = fields[key]
+        if (list === undefined) continue
+        if (!Array.isArray(list)) {
+          return { ok: false, error: key + ' 必须是字符串数组（多个工具用逗号或换行分隔）' }
+        }
+        for (let i = 0; i < list.length; i++) {
+          if (typeof list[i] !== 'string' || String(list[i]).trim() === '') {
+            return { ok: false, error: key + ' 必须是字符串数组，第 ' + (i + 1) + ' 项不是字符串' }
+          }
+        }
+      }
       return { ok: true, error: '', id: id, fields: fields }
     }
 
-    /** 编辑表单的初值（纯函数）：从宿主给的行里取出可编辑字段。 */
+    /** 只挑出「用户改过」的可选字段；其余字段照旧整份提交。纯函数。 */
+    function changedFields(fields, base) {
+      const src = fields && typeof fields === 'object' ? fields : {}
+      const init = base && typeof base === 'object' ? base : {}
+      const out = {}
+      for (const key of Object.keys(src)) {
+        if (OPTIONAL_FIELDS.indexOf(key) >= 0) {
+          const a = src[key] === undefined || src[key] === null ? '' : String(src[key])
+          const b = init[key] === undefined || init[key] === null ? '' : String(init[key])
+          if (a === b) continue
+        }
+        out[key] = src[key]
+      }
+      return out
+    }
+
+    /** 编辑表单的初值（纯函数）：从宿主给的行里取出可编辑字段（含两个工具名单，回填成数组）。 */
     function assistantEditView(row) {
       const r = row && typeof row === 'object' ? row : {}
       const route = r.route && typeof r.route === 'object' ? r.route : {}
+      const str = function (v) { return v === undefined || v === null ? '' : String(v) }
       return {
-        id: String(r.id || ''),
-        name: String(r.name || r.id || ''),
-        description: String(r.description || ''),
-        backend: String(route.backend || ''),
-        provider: String(route.provider || ''),
-        model: String(route.model || ''),
-        reasoningEffort: String(route.reasoningEffort || r.reasoningEffort || '')
+        id: str(r.id),
+        name: str(r.name || r.id),
+        label: str(r.label || r.name || r.id),
+        description: str(r.description),
+        color: str(r.color),
+        persona: str(r.persona),
+        persona_subagent: str(r.persona_subagent),
+        // 输出风格：空串 / false = 未设置（不干预），回填后没改过就不会提交。
+        style_language: str(r.style_language),
+        style_detail: str(r.style_detail),
+        style_lead_conclusion: r.style_lead_conclusion === true,
+        backend: str(route.backend),
+        provider: str(route.provider),
+        model: str(route.model),
+        reasoningEffort: str(route.reasoningEffort || r.reasoningEffort),
+        sandbox: str(r.sandbox) || SANDBOX_DEFAULT,
+        timeout_s: r.timeout_s === undefined || r.timeout_s === null || r.timeout_s === '' ? '' : str(r.timeout_s),
+        // 0 要如实回填成 "0"（不是空串）：否则用户看到空值会以为"没设"，保存时又会漏掉。
+        max_output_tokens: r.max_output_tokens === undefined || r.max_output_tokens === null || r.max_output_tokens === '' ? '' : str(r.max_output_tokens),
+        daily_budget_cny: r.daily_budget_cny === undefined || r.daily_budget_cny === null || r.daily_budget_cny === '' ? '' : str(r.daily_budget_cny),
+        note: str(r.note),
+        tools_allow: toolList(r.tools_allow),
+        tools_deny: toolList(r.tools_deny)
       }
     }
 
@@ -621,7 +793,8 @@ window.__ModuleLoader__.load({
       }
 
       // ---- s5：助手增删改查的表单状态与提交（两个入口共用同一个组件，所以只写一份） ----
-      // form: null | { mode: 'edit' | 'add', id, fields: { name, description, backend, provider, model, reasoningEffort } }
+      // form: null | { mode: 'edit' | 'add', id, fields, base }
+      // fields 是正在编辑的全部 13 项；base 是打开表单时的快照，用来只提交「改过的」可选字段。
       const [draft, setDraft] = React.useState(null)
       const [formError, setFormError] = React.useState('')
       const [confirming, setConfirming] = React.useState('')
@@ -629,11 +802,14 @@ window.__ModuleLoader__.load({
         setFormError('')
         setDraft(function (prev) {
           if (!prev) return prev
-          if (key === '__id') return { mode: prev.mode, id: value, fields: prev.fields }
+          if (key === '__id') return { mode: prev.mode, id: value, fields: prev.fields, base: prev.base }
           const fields = {}
           for (const k of Object.keys(prev.fields)) fields[k] = prev.fields[k]
           fields[key] = value
-          return { mode: prev.mode, id: prev.id, fields: fields }
+          // 标签是名称的别名（宿主把 label 归一成 name）：两边始终同值，避免保存时互相覆盖。
+          if (key === 'name') fields.label = value
+          else if (key === 'label') fields.name = value
+          return { mode: prev.mode, id: prev.id, fields: fields, base: prev.base }
         })
       }
       const openEdit = function (raw) {
@@ -643,27 +819,112 @@ window.__ModuleLoader__.load({
         setDraft({
           mode: 'edit',
           id: e.id,
-          fields: {
+          base: {
             name: e.name,
+            label: e.label,
             description: e.description,
+            color: e.color,
+            persona: e.persona,
+            persona_subagent: e.persona_subagent,
+            style_language: e.style_language,
+            style_detail: e.style_detail,
+            style_lead_conclusion: e.style_lead_conclusion,
             backend: e.backend,
             provider: e.provider,
             model: e.model,
-            reasoningEffort: e.reasoningEffort
+            reasoningEffort: e.reasoningEffort,
+            sandbox: e.sandbox,
+            timeout_s: e.timeout_s,
+            max_output_tokens: e.max_output_tokens,
+            daily_budget_cny: e.daily_budget_cny,
+            note: e.note,
+            tools_allow: e.tools_allow,
+            tools_deny: e.tools_deny
+          },
+          fields: {
+            name: e.name,
+            label: e.label,
+            description: e.description,
+            color: e.color,
+            persona: e.persona,
+            persona_subagent: e.persona_subagent,
+            style_language: e.style_language,
+            style_detail: e.style_detail,
+            style_lead_conclusion: e.style_lead_conclusion,
+            backend: e.backend,
+            provider: e.provider,
+            model: e.model,
+            reasoningEffort: e.reasoningEffort,
+            sandbox: e.sandbox,
+            timeout_s: e.timeout_s,
+            max_output_tokens: e.max_output_tokens,
+            daily_budget_cny: e.daily_budget_cny,
+            note: e.note,
+            tools_allow: e.tools_allow,
+            tools_deny: e.tools_deny
           }
         })
       }
       const openAdd = function () {
         setFormError('')
         setConfirming('')
-        setDraft({ mode: 'add', id: '', fields: { name: '', description: '', backend: BACKEND_OPTIONS[0], provider: '', model: '', reasoningEffort: '' } })
+        setDraft({
+          mode: 'add',
+          id: '',
+          base: {
+            name: '',
+            label: '',
+            description: '',
+            color: '',
+            persona: '',
+            persona_subagent: '',
+            style_language: '',
+            style_detail: '',
+            style_lead_conclusion: false,
+            backend: BACKEND_OPTIONS[0],
+            provider: '',
+            model: '',
+            reasoningEffort: '',
+            sandbox: SANDBOX_DEFAULT,
+            timeout_s: '',
+            max_output_tokens: '',
+            daily_budget_cny: '',
+            note: '',
+            tools_allow: [],
+            tools_deny: []
+          },
+          fields: {
+            name: '',
+            label: '',
+            description: '',
+            color: '',
+            persona: '',
+            persona_subagent: '',
+            style_language: '',
+            style_detail: '',
+            style_lead_conclusion: false,
+            backend: BACKEND_OPTIONS[0],
+            provider: '',
+            model: '',
+            reasoningEffort: '',
+            sandbox: SANDBOX_DEFAULT,
+            timeout_s: '',
+            max_output_tokens: '',
+            daily_budget_cny: '',
+            note: '',
+            tools_allow: [],
+            tools_deny: []
+          }
+        })
       }
       const closeForm = function () { setFormError(''); setDraft(null) }
       const submitForm = function () {
         if (!draft || channelBusy !== '') return
         const isAdd = draft.mode === 'add'
         const ids = (assistants || []).map(function (r) { return String(assistantRowView(r).id) })
-        const check = validateDraft({ mode: isAdd ? 'add' : 'edit', id: draft.id, ids: ids, name: draft.fields.name, fields: draft.fields })
+        // 工具名单在表单里是文本，提交前转成去重数组；base 里存的是数组，两边按同一套归一比较。
+        const fields = changedFields(withToolLists(draft.fields), draft.base)
+        const check = validateDraft({ mode: isAdd ? 'add' : 'edit', id: draft.id, ids: ids, name: fields.name, fields: fields })
         if (!check.ok) { setFormError(check.error); return }
         setFormError('')
         setChannelBusy(isAdd ? 'add' : draft.id)
@@ -694,44 +955,146 @@ window.__ModuleLoader__.load({
           return reloadAssistants()
         })
       }
-      /** 编辑 / 新增共用的小表单。 */
+      /** 编辑 / 新增共用的小表单：分「基础信息 / 个性与风格 / 工具与成本」三区。 */
       const renderEditor = function () {
         if (!draft) return null
         const isAdd = draft.mode === 'add'
         const field = function (key, label, opts) {
           const o = opts || {}
-          const value = key === '__id' ? draft.id : (draft.fields[key] || '')
+          const raw = key === '__id' ? draft.id : draft.fields[key]
+          // 工具名单回填时是数组，显示成「逗号 + 空格」；用户一编辑就变回文本。
+          const value = Array.isArray(raw) ? raw.join(', ') : (raw === undefined || raw === null ? '' : String(raw))
           const onInput = function (e) { patchField(key, e && e.target ? String(e.target.value) : '') }
+          const common = {
+            className: o.textarea ? 'byk-set-input byk-set-textarea' : 'byk-set-input',
+            value: value,
+            placeholder: o.placeholder || '',
+            'data-field': key,
+            onChange: onInput
+          }
+          let control
           if (Array.isArray(o.options)) {
-            return React.createElement('div', { className: 'byk-set-field', key: key },
-              React.createElement('div', { className: 'byk-set-sub' }, label),
-              React.createElement('select', { className: 'byk-set-input', value: value, onChange: onInput },
-                o.options.map(function (v) {
-                  return React.createElement('option', { value: v, key: v }, v === '' ? '（不修改）' : v)
-                })))
+            control = React.createElement('select', common,
+              o.options.map(function (v) {
+                const text = o.optionText && o.optionText[v] ? o.optionText[v] : (v === '' ? '（不修改）' : v)
+                return React.createElement('option', { value: v, key: v }, text)
+              }))
+          } else if (o.textarea) {
+            control = React.createElement('textarea', Object.assign({ rows: o.rows || 5 }, common))
+          } else if (o.number) {
+            control = React.createElement('input', Object.assign({
+              type: 'number',
+              min: o.min === undefined ? 1 : o.min,
+              step: o.step === undefined ? 1 : o.step
+            }, common))
+          } else if (o.checkbox) {
+            // 勾选框：布尔值直接进 fields（true / false），不经过文本归一，也不受 cleanFields 影响。
+            control = React.createElement('input', {
+              className: 'byk-set-input',
+              type: 'checkbox',
+              checked: raw === true || raw === 'true',
+              'data-field': key,
+              onChange: function (e) { patchField(key, !!(e && e.target ? e.target.checked : false)) }
+            })
+          } else {
+            control = React.createElement('input', Object.assign({ type: 'text' }, common))
           }
           return React.createElement('div', { className: 'byk-set-field', key: key },
             React.createElement('div', { className: 'byk-set-sub' }, label),
-            React.createElement('input', {
-              className: 'byk-set-input',
-              type: 'text',
-              value: value,
-              placeholder: o.placeholder || '',
-              onChange: onInput
-            }))
+            control,
+            o.hint ? React.createElement('div', { className: 'byk-set-hint' }, o.hint) : null)
         }
-        const fields = []
+        const group = function (title, children) {
+          return React.createElement('div', { className: 'byk-set-group', key: title },
+            React.createElement('div', { className: 'byk-set-group-title' }, title),
+            children)
+        }
+        const basic = []
         if (isAdd) {
-          fields.push(field('__id', '助手 id', { placeholder: '小写字母开头，只含小写字母/数字/下划线/连字符，最长 32 个字符' }))
+          basic.push(field('__id', '助手 id', { placeholder: '小写字母开头，只含小写字母/数字/下划线/连字符，最长 32 个字符' }))
         }
-        fields.push(field('name', '名称', { placeholder: isAdd ? '必填' : '留空 = 不修改' }))
-        fields.push(field('description', '描述', { placeholder: isAdd ? '必填' : '留空 = 不修改' }))
-        fields.push(field('backend', '后端 backend', { options: [''].concat(BACKEND_OPTIONS) }))
-        fields.push(field('provider', 'provider', { placeholder: '留空 = 不修改' }))
-        fields.push(field('model', 'model', { placeholder: '留空 = 不修改' }))
-        fields.push(field('reasoningEffort', '推理强度 reasoningEffort', { placeholder: '留空 = 不修改' }))
+        basic.push(field('name', '名称', { placeholder: isAdd ? '必填' : '留空 = 不修改' }))
+        basic.push(field('label', '标签', { placeholder: '短标签，与名称同义（保存时写成助手名称）' }))
+        basic.push(field('description', '描述', { placeholder: isAdd ? '必填' : '留空 = 不修改' }))
+        basic.push(field('color', '颜色', { placeholder: '#rrggbb，例如 #3b82f6', hint: '说明：6 位十六进制颜色，例如 #3b82f6。' }))
+        const style = [
+          field('persona', '人格提示词 persona', {
+            textarea: true,
+            rows: 6,
+            placeholder: '该助手的人格提示词，会覆盖默认人格',
+            hint: '清空后保存 = 把人格提示词清空（不再使用这个助手的人格）。'
+          }),
+          field('persona_subagent', '子智能体人格 persona_subagent', {
+            textarea: true,
+            rows: 6,
+            placeholder: '只对子智能体生效的人格提示词，留空则继承 persona',
+            hint: '留空保存 = 子智能体继承 persona 的人格提示词。'
+          }),
+          field('style_language', '输出语言 style_language', {
+            options: STYLE_LANGUAGE_OPTIONS,
+            optionText: STYLE_LANGUAGE_TEXT,
+            hint: '说明：注入到助手提示开头，要求它用中文或英文输出；选「不设置」= 不干预（保持原行为）。'
+          }),
+          field('style_detail', '详略程度 style_detail', {
+            options: STYLE_DETAIL_OPTIONS,
+            optionText: STYLE_DETAIL_TEXT,
+            hint: '说明：简要 / 标准 / 详细；选「不设置」= 不干预。'
+          }),
+          field('style_lead_conclusion', '结论前置 style_lead_conclusion', {
+            checkbox: true,
+            hint: '说明：勾选 = 要求助手把结论写在开头；不勾选 = 不干预（与改动前行为一致）。'
+          })
+        ]
+        const tools = [
+          field('backend', '后端 backend', { options: [''].concat(BACKEND_OPTIONS) }),
+          field('provider', 'provider', { placeholder: '留空 = 不修改' }),
+          field('model', 'model', { placeholder: '留空 = 不修改' }),
+          field('reasoningEffort', '推理强度 reasoningEffort', { placeholder: '留空 = 不修改' }),
+          field('sandbox', '沙箱 sandbox', {
+            options: SANDBOX_OPTIONS.slice(),
+            optionText: {
+              'workspace-write': '只能写工作区（workspace-write）',
+              'danger-full-access': '完全访问（danger-full-access，慎用）'
+            }
+          }),
+          field('timeout_s', '超时秒数 timeout_s', {
+            number: true,
+            placeholder: '正整数秒，例如 1800',
+            hint: '说明：必须是正整数秒；留空 = 不修改（新增时用宿主默认 1800 秒）。'
+          }),
+          field('max_output_tokens', '单次输出上限 max_output_tokens', {
+            number: true,
+            min: 0,
+            step: 1,
+            placeholder: '正整数 token；0 = 不限制',
+            hint: '说明：单次调用允许的输出 token 上限；0 表示不限制（不是"未设置"）。超限时会明确提示，不静默截断。'
+          }),
+          field('daily_budget_cny', '每日预算 daily_budget_cny（元）', {
+            number: true,
+            min: 0,
+            step: 0.01,
+            placeholder: '正数元，例如 5；0 = 不限制',
+            hint: '说明：当天累计花费上限（人民币元）；0 表示不限制。费用按内置公开标价粗算（待核对），只用于预算拦截，不对账。'
+          }),
+          field('note', '备注 note', { placeholder: '给这个助手留一条备注（可清空）' }),
+          field('tools_allow', '允许使用的工具 tools_allow', {
+            textarea: true,
+            rows: 3,
+            placeholder: '例如：read_file, write_file（逗号或换行分隔）',
+            hint: '允许使用的工具，留空表示不限制；多个工具用逗号或换行分隔，重复的会自动去重。'
+          }),
+          field('tools_deny', '禁止使用的工具 tools_deny', {
+            textarea: true,
+            rows: 3,
+            placeholder: '例如：bash, web_fetch（逗号或换行分隔）',
+            hint: '禁止使用的工具，优先于允许名单；多个工具用逗号或换行分隔，重复的会自动去重。'
+          })
+        ]
         return React.createElement('div', { className: 'byk-set-row byk-set-form' },
-          React.createElement('div', { className: 'byk-set-body' }, fields),
+          React.createElement('div', { className: 'byk-set-body' },
+            group('基础信息', basic),
+            group('个性与风格', style),
+            group('工具与成本', tools)),
           React.createElement('button', {
             type: 'button',
             className: 'byk-set-btn byk-set-btn-primary',
@@ -1027,6 +1390,11 @@ window.__ModuleLoader__.load({
     '.byk-set-btn-danger{border-color:var(--dsw-alias-label-error,currentColor);color:var(--dsw-alias-label-error,currentColor)}',
     '.byk-set-error{color:var(--dsw-alias-label-error,var(--dsw-alias-label-primary))}',
     '.byk-set-form{gap:8px}',
+    '.byk-set-group{display:flex;flex-direction:column;gap:4px;padding:8px 0;border-top:1px solid var(--dsw-alias-separator-secondary,currentColor)}',
+    '.byk-set-group:first-child{padding-top:0;border-top:none}',
+    '.byk-set-group-title{color:var(--dsw-alias-label-primary);font-size:12px;font-weight:500;line-height:18px}',
+    '.byk-set-textarea{min-height:96px;resize:vertical;font-family:inherit;line-height:20px}',
+    '.byk-set-hint{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}',
     ].join('\n')
 
     function fmtTime(iso) {
@@ -1446,6 +1814,16 @@ window.__ModuleLoader__.load({
       assistantEditView: assistantEditView,
       assistantRowView: assistantRowView,
       BACKEND_OPTIONS: BACKEND_OPTIONS,
+      SANDBOX_OPTIONS: SANDBOX_OPTIONS,
+      SANDBOX_DEFAULT: SANDBOX_DEFAULT,
+      CLEARABLE_FIELDS: CLEARABLE_FIELDS,
+      STYLE_LANGUAGE_OPTIONS: STYLE_LANGUAGE_OPTIONS,
+      STYLE_DETAIL_OPTIONS: STYLE_DETAIL_OPTIONS,
+      OPTIONAL_FIELDS: OPTIONAL_FIELDS,
+      changedFields: changedFields,
+      toolList: toolList,
+      withToolLists: withToolLists,
+      TOOL_LIST_FIELDS: TOOL_LIST_FIELDS,
       EDITABLE_FIELDS: EDITABLE_FIELDS,
       ROLE_ID_RE: ROLE_ID_RE,
       CHANNEL_PATH: CHANNEL_PATH

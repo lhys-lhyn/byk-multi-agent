@@ -290,3 +290,17 @@ node C:\Projects\byk\dsh-plugin-releases\rollback.mjs C:\Projects\byk\dsh-plugin
 - 触发：1.6.2 真机复验时发现文案写着 `deepseek-official/deepseek-v4-flash`，而实际执行走峰谷路由。行为本身无缺陷，不影响使用。
 - 冒烟 12b 新增三条断言（含「不得出现具体模型名」的反例正则）；`test/run-smoke.mjs` 退出码 0、末行「冒烟测试全部通过」。
 - 归档 `v1.6.3/`（22 个插件文件 + MANIFEST 逐文件 sha256 + NOTES.md）。
+
+
+## v1.8.0（2026-10-31）
+
+**主题：助手个性化配置项一次补齐**。起因是用户原话「现在的助手配置项还是太少了，无法做到个性化定制」——宿主 `lib/assistants.js` 早就支持 14 个可写字段，但设置页只暴露 7 个，`persona` 这种最关键的字段界面上根本不存在。
+
+- **设置页补齐 7 个字段**（`lib/client.js`）：`persona`、`persona_subagent`（多行）、`sandbox`（下拉：仅工作区 / 完全访问）、`timeout_s`（正整数秒）、`label`、`color`、`note`。单页内分三区「基础信息 / 个性与风格 / 工具与成本」；校验提示全中文（如「超时秒数必须是正整数（单位：秒，例如 1800）」）；`CLEARABLE_FIELDS` 让清空 `persona` 能显式发空串而不是被当作「没改」；新增 `changedFields()` 只提交真正改过的字段。
+- **每助手工具白名单**（`tools_allow` / `tools_deny`）：映射到宿主子智能体的 `toolFilter`（`{allow}` / `{deny}`），名单皆空时不发该字段（与改动前逐字节一致）；deny 优先于 allow；与全局 `subagentTools` 叠加时 allow 取交集、deny 取并集；启动前预检名单里不存在的工具名（宿主 `dsh-tools/lib/index.js:3003` 会直接抛英文错）；被拦时返回结构化拒绝 `{"ok":false,"code":"tool-blocked-by-assistant",...}` 并点名是哪个助手、命中哪张名单。
+- **每助手成本上限**（`max_output_tokens` / `daily_budget_cny`，0 = 不限制）：新建 `lib/pricing.js`（单价表，头注标明「公开标价粗填，待核对」）与 `lib/usage.js`（按日分桶落盘 `C:\coding\DSH Home\byk\usage.json`，临时文件 + rename 写入，损坏自动备份重建）。单次超 `max_output_tokens` 明确提示不截断；每日累计超预算在调用**前**拒绝并报「今日已用金额」。用量取子会话 `assistant/message` 事件的 `data.usage`（`SubagentResult` 没有 usage 字段），取不到就记 `unmeasured_calls`，不编造数字。
+- **输出风格**（`style_language`：zh/en、`style_detail`：brief/standard/detailed、`style_lead_conclusion` 布尔）：拼成固定前缀注入助手系统提示，例如`【输出风格】输出语言：中文；详略：简要；结论前置：是`；三项全空时不注入，prompt 与改动前逐字节相同。
+- **顺带修掉的模型 id 错误**：上游 `/v1/models` 里没有 `mimo-v2.6`（也没有 `mimo-v2-omni`），已把 `byk/config.py`、`byk/roles.py`、`byk/video_ai.py`、`byk/cli.py`、`config.json` 的裸 `mimo-v2.6` 统一改为 **`mimo-v2.6-flash`**；`mimo-v2.6-pro`（科研助手固定路由）保持不变。
+- **v1.7.3 的内容并入本版**：长音频「一段只准调用一次 audio」的修复（`lib/asr.js` 内部自动分段转写、`lib/plan.js` 的不可分割产物硬规则、`lib/audio-guard.js`）。v1.7.3 当时未单独归档、也未提交，工作树内容已等于 1.8.0，故不伪造 1.7.3 快照。
+- **验证**：16 个 `lib/*.js` 全部 `node --check` 通过；13 个测试文件全绿（budget 11、style 10、tool-filter 19、settings-crud 14、client-approval 31 等）；`node test/run-smoke.mjs` → 「冒烟测试全部通过」。
+- **归档与回退**：`v1.8.0/` 共 40 个文件 + MANIFEST.json（逐文件 sha256）；`node rollback.mjs v1.8.0 --dry-run` → `consistent: 40 / 40, inconsistent: 0`。

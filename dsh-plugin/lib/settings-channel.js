@@ -198,7 +198,13 @@ export function createRouteHandler(deps) {
  *
  * 行结构（s5 主步沿用）：
  *   { id, name, enabled, origin, originText, editedFields[], routeText, routeSummary,
- *     route:{backend,provider,model,source,text,summary}|null, unavailable }
+ *     route:{backend,provider,model,source,text,summary}|null, unavailable,
+ *     description, label, color, persona, persona_subagent, sandbox, timeout_s,
+ *     max_output_tokens, daily_budget_cny, note, tools_allow[], tools_deny[],
+ *     style_language, style_detail, style_lead_conclusion }
+ *   后 15 项是设置页编辑表单要回填的当前值（label 是 name 的别名；两个工具名单是字符串数组；
+ *   两个成本上限缺省给空串，0 = 不限制、空串 = 未设置；
+ *   输出风格三项空串 / false = 未设置（不干预））。
  *
  * 单个角色路由解析失败或已停用**不抛**：原因写进 unavailable，行照样返回 ——
  * 一个坏角色不能让整页空白。
@@ -230,6 +236,25 @@ export function buildAssistantRows(input) {
       routeSummary: "",
       route: null,
       unavailable: "",
+      // 设置页编辑表单要能回填、也要能清空这些项：行里带上注册表 ∪ 覆盖层合并后的当前值。
+      description: String(meta.description || ""),
+      label: String(meta.name || meta.label || ""),
+      color: String(meta.color || ""),
+      persona: String(meta.persona || ""),
+      persona_subagent: String(meta.persona_subagent || ""),
+      // 输出风格：空串 / false = 未设置（不干预）。带上它们设置页才能回填，也才判得出「改没改」。
+      style_language: String(meta.style_language || ""),
+      style_detail: String(meta.style_detail || ""),
+      style_lead_conclusion: meta.style_lead_conclusion === true,
+      sandbox: String(meta.sandbox || ""),
+      timeout_s: meta.timeout_s === undefined || meta.timeout_s === null ? "" : meta.timeout_s,
+      // 成本上限：0 = 不限制；未设置给空串，设置页据此回填（不会把 0 误显示成空）。
+      max_output_tokens: meta.max_output_tokens === undefined || meta.max_output_tokens === null ? "" : meta.max_output_tokens,
+      daily_budget_cny: meta.daily_budget_cny === undefined || meta.daily_budget_cny === null ? "" : meta.daily_budget_cny,
+      note: String(meta.note || ""),
+      // 工具名单必须是数组（空数组 = 不限制）：客户端据此回填、也据此判断"有没有改动"。
+      tools_allow: Array.isArray(meta.tools_allow) ? meta.tools_allow.map(String) : [],
+      tools_deny: Array.isArray(meta.tools_deny) ? meta.tools_deny.map(String) : [],
     };
     if (!describe) { row.unavailable = "宿主没有提供路由解析器"; return row; }
     try {

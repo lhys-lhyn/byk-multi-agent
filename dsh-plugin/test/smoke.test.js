@@ -12,6 +12,9 @@ const BYK_ROOT = process.env.BYK_ROOT || "C:/Projects/byk";
 const PYTHON = process.env.BYK_PYTHON || BYK_ROOT + "/.venv/Scripts/python.exe";
 const NODE = process.execPath;
 
+// 本测试会走 byk_role 的用量落盘：注入临时账本，绝不写真实 C:\coding\DSH Home\byk\usage.json。
+process.env.BYK_USAGE_PATH = join(mkdtempSync(join(tmpdir(), "byk-smoke-usage-")), "usage.json");
+
 const toolsByName = new Map();
 const sections = [];
 const starts = [];

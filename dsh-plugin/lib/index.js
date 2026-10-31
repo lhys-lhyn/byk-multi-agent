@@ -37,6 +37,7 @@ import {
 import { initTask, finishTask, newTaskId, readTask, listTasks, pruneTasks, bgTaskDir } from "./bg.js";
 import { healFromError, healTempDir, summarizeHeal, ensureTempRoot } from "./sandbox-heal.js";
 import { transcribeAudio, findAudioPath } from "./asr.js";
+import { createAudioGuard } from "./audio-guard.js";
 import { SETTINGS_ROUTE, createRouteHandler, buildAssistantRows } from "./settings-channel.js";
 import {
   createJevCaller,
@@ -68,7 +69,23 @@ import {
   removeRole,
   updateRole,
   addRole,
+  roleToolPlan,
+  roleLimits,
+  stylePromptPrefix,
+  applyStylePrefix,
+  combineToolFilters,
+  withToolFilter,
+  unknownFilterTools,
+  toolBlockedResult,
+  toolPolicyNote,
 } from "./assistants.js";
+import {
+  dayKey,
+  usagePath,
+  preflightBudget,
+  settleRoleUsage,
+  usageFromSession,
+} from "./usage.js";
 
 import z from "@deepseek-ai/schemastery";
 import { defineTool } from "@deepseek-ai/dsh-tools";
@@ -157,7 +174,7 @@ const BYK_WORKFLOW = `【协作流程：默认由多个助手分工，而不是�
    以 sha256 前 2 位命名的子目录里（本机附件根：{{ATTACHMENTS_ROOT}}）。
    拿 attachmentId 里的 64 位十六进制、按前 2 位分目录即可拼出绝对路径；
    助手是全新上下文，只写「看看这张图 / 看看这个文件」等于没写。
-3. **音频特殊**：audio 角色从任务说明的文字里扫音频路径，所以路径必须写成文字放进 task。
+3. **音频特殊**：audio 角色从任务说明的文字里扫音频路径，所以路径必须写成文字放进 task。**一段音频只准调用一次 audio：禁止自己切分、禁止逐段循环调用——超过单次上限的长音频由音频助手在一次调用内部自动分段转写。** 这条不只写在提示里：插件在 task 组装入口有硬闸门（lib/audio-guard.js），一次任务里出现多个音频路径、时间范围/-ss/-t 切片参数、chunk-0003 这类分片文件名，或同一条音频的分片在 30 分钟内被送进来超过 5 次，**调用会被直接拒绝**并回一条改法。被拒不是环境问题，照改法重写 task 即可，不要换参数重试。
 
 【判断先行：有界语义判断先问 Jev】
 
@@ -306,6 +323,16 @@ const Config = z.object({
     apiKey: z.string().default(""),
     /** 直接从这个文件读 key（优先于默认文件位置） */
     keyPath: z.string().default(""),
+  }).default({}),
+  /** 音频单实例闸门（lib/audio-guard.js）。
+   *  规约「一段音频只准调用一次 audio」是提示层约束，主控 LLM 可以不理；这一层是代码兜底：
+   *  任务里出现多个音频路径 / 切片参数 / 分片文件名，或同一条音频的分片被反复送进来，就直接拒绝执行。
+   *  默认值即「一段音频一次调用」。确实要批量转写多个独立文件时，把 maxFilesPerTask / maxCallsPerFamily 调大。 */
+  audioGuard: z.object({
+    enabled: z.boolean().default(true),
+    maxFilesPerTask: z.number().default(1),
+    maxCallsPerFamily: z.number().default(5),
+    windowMinutes: z.number().default(30),
   }).default({}),
   /** byk_hire（招募 teammate）相关。
    *  provider 是 agentTeams.spawnTeammate 的**必填**字段（subagents 的 provider 名），
@@ -529,6 +556,9 @@ function apply(ctx, config) {
   // 语义层校验放在加载期：非法值（如 {} 既无 allow 也无 deny）直接抛错，不静默降级。
   const toolFilter = resolveToolFilter(cfg.subagentTools, "[byk-agents] subagentTools 配置错误");
 
+  // 音频单实例闸门：进程内台账，只在 apply 时建一次（同一宿主进程的多次调用共享窗口计数）。
+  const audioGuard = createAudioGuard(cfg.audioGuard);
+
   // 注入协作流程到系统提示。放在 TEAM_POLICY 档（SECTION_ORDERS 是固定枚举）。
   // 这一段让"先规划→等确认→再分派→后汇总"成为默认行为，而不是靠主对话自觉。
   try {
@@ -680,13 +710,14 @@ function apply(ctx, config) {
    * 必须是**惰性**的：`inject: ["subagents"]` 只保证服务已挂载，
    * 不保证 provider 已注册 —— 在 apply 时调用会拿到空列表（实测踩过）。
    */
-  let cachedProvider = null;
-  let probed = false;
+  // 两个缓存位：要 toolFilter 的调用与不要的分开记。否则"先跑了一个没配名单的助手"会把
+  // 不支持 toolFilter 的 provider 缓存下来，后面配了名单的助手就悄悄失去了收窄。
+  const providerCache = new Map();
   /** 已配置收窄、但因 provider 不支持 toolFilter 而被跳过的 provider 名（用于明确报错，不静默回退）。 */
   const toolFilterBlocked = [];
-  function pickProvider() {
-    if (probed) return cachedProvider;
-    probed = true;
+  function pickProvider(needFilter) {
+    const key = needFilter ? "filter" : "plain";
+    if (providerCache.has(key)) return providerCache.get(key);
     let names = [];
     try { names = ctx.subagents?.list?.() ?? []; } catch { names = []; }
     const ordered = ["spawn", "fork", ...names.filter((n) => n !== "spawn" && n !== "fork")];
@@ -696,14 +727,31 @@ function apply(ctx, config) {
       try { p = ctx.subagents.getProvider(n); } catch { p = undefined; }
       const caps = p && p.capabilities;
       if (caps && caps.agentOptions && caps.persona) {
-        // 只有**显式配置收窄**时才要求 caps.toolFilter；默认路径不新增任何能力要求
+        // 只有**这次真要收窄**时才要求 caps.toolFilter；默认路径不新增任何能力要求
         // （否则在不支持 toolFilter 的 provider 上会挑不到 provider 而静默回退）。
-        if (toolFilter && caps.toolFilter !== true) { toolFilterBlocked.push(n); continue; }
-        cachedProvider = n;
+        if (needFilter && caps.toolFilter !== true) { toolFilterBlocked.push(n); continue; }
+        providerCache.set(key, n);
         return n;
       }
     }
+    providerCache.set(key, null);
     return null;
+  }
+
+  /**
+   * 当前会话里"可被 toolFilter 收窄"的工具名（宿主 tools.view 的 restrictableNames）。
+   * 读不到时返回 null（老宿主 / 测试桩没有 ctx.tools.view）：预检跳过，交回宿主判断。
+   */
+  function restrictableToolNames(agent) {
+    // 没有 agent 上下文时读到的只是全局视图，预检会误判"预设/子层注册的工具不存在"——宁可跳过。
+    if (!agent) return null;
+    try {
+      const view = ctx.tools && typeof ctx.tools.view === "function" ? ctx.tools.view(agent && agent.ctx) : null;
+      const names = view && view.restrictableNames;
+      return names instanceof Set ? names : null;
+    } catch {
+      return null;
+    }
   }
 
   // ── 工具 1：byk_role ────────────────────────────────────────────────
@@ -813,6 +861,44 @@ function apply(ctx, config) {
   const modelLabel = formatRoute(route);
   let promptText = String(rawTask || "");
 
+  // 2a-pre) 音频单实例闸门：只对「直连 ASR」的角色生效（内置 audio，以及覆盖层里 backend=asr 的自建角色）。
+  //    位置刻意放在预算闸门**之前**：被拒绝的调用不占当日预算，也不该花几十秒去起一个子智能体。
+  //    提示层规约（BYK_WORKFLOW 第 3 条）说的是「一段音频只准调用一次 audio」，这里是它的代码兜底：
+  //    多路径 / 切片参数 / 分片文件名 / 同族音频反复送进来，四种形状任一命中即拒绝并给出改法。
+  if (route.backend === "asr") {
+    const session = exec && exec.agent && exec.agent.session;
+    const sessionId = (session && (session.id || (session.header && session.header.id))) || "";
+    const verdict = audioGuard.check(promptText, { role, sessionId });
+    if (!verdict.ok) {
+      try { ctx.logger?.warn?.("[byk-agents] 音频单实例闸门拦下一次调用：" + verdict.code + " role=" + role); } catch { /* 记日志失败不影响拒绝 */ }
+      return {
+        ok: false, role, model: modelLabel, duration_s: (Date.now() - started) / 1000,
+        text: verdict.text,
+      };
+    }
+  }
+
+  // 2) 每日预算闸门：任何会花钱的模型路径（llm / 语音转写）都在**发起之前**读当日账本。
+  //    本地后端 / 本地提取层不产生模型费用，不拦。预算字段 0 / 未设置 = 不限制；
+  //    拒绝文案必须同时报出今日已用金额与预算。
+  const limits = roleLimits(meta);
+  const usageFile = usagePath(process.env);
+  const usageDay = dayKey(new Date());
+  if (route.backend === "llm" || route.backend === "asr") {
+    const budget = preflightBudget({
+      path: usageFile, date: usageDay, budgetCny: limits.dailyBudgetCny, role: role,
+    });
+    if (budget.warn) {
+      try { ctx.logger.warn("[byk-agents] " + budget.warn); } catch { /* 记日志失败不影响执行 */ }
+    }
+    if (!budget.allowed) {
+      return {
+        ok: false, role, model: modelLabel, duration_s: (Date.now() - started) / 1000,
+        text: budget.text,
+      };
+    }
+  }
+
   // 2a) 本地后端：完全不调用大模型，直接跑配置好的命令。
   if (route.backend === "local") {
     let spec;
@@ -916,25 +1002,61 @@ function apply(ctx, config) {
       reasoningEffort: undefined,
     };
   }
-  const providerName = pickProvider();
-
-  // 显式收窄但 provider 不支持 toolFilter：明确报错，绝不静默忽略或回退到非子智能体路径。
-  if (toolFilter && !providerName && toolFilterBlocked.length > 0) {
+  // 2c) 助手自己的工具名单（覆盖层 tools_allow / tools_deny）→ 宿主的 toolFilter。
+  //     两者都为空 = 不限制：不写 toolFilter，默认路径的载荷与改动前逐字节相同。
+  const roleTools = roleToolPlan(meta);
+  if (!roleTools.ok) {
+    // 名单自己就把所有工具禁掉了：直接拒绝。既不能静默当成"不限制"，也不该拉起一个没工具可用的子智能体。
     return {
       ok: false, role, model: modelLabel, duration_s: (Date.now() - started) / 1000,
-      text: `【${meta.name}】subagentTools 要求在配置里收窄工具，但当前 provider "${toolFilterBlocked[0]}" ` +
-        `不支持 toolFilter；请改用支持它的进程内 provider，或把 subagentTools 设回 "inherit-all"。`,
+      text: `【${meta.name}（${role}）的工具名单冲突】${roleTools.conflict}。` +
+        `\n请到设置页「工具与成本」里改掉冲突项再调用。`,
+    };
+  }
+  const mergedTools = combineToolFilters(toolFilter, roleTools.filter);
+  if (!mergedTools.ok) {
+    return {
+      ok: false, role, model: modelLabel, duration_s: (Date.now() - started) / 1000,
+      text: `【${meta.name}（${role}）的工具名单冲突】${mergedTools.error}。`,
+    };
+  }
+  const roleFilter = mergedTools.filter;
+  // 宿主 tools.restrict() 遇到"当前会话没有的工具名"会直接抛英文错，子智能体根本起不来。
+  // 这里先按当前可见工具集核对一遍，命中就给出结构化拒绝（点名助手 / 工具 / 规则）。
+  if (roleFilter) {
+    const unknown = unknownFilterTools(roleFilter, restrictableToolNames(exec));
+    if (unknown.length > 0) {
+      return toolBlockedResult(role, meta, unknown[0].tool, unknown[0].rule, {
+        why: `工具 "${unknown[0].tool}" 不在当前会话可用的工具里（宿主 provider 无法应用 ${unknown[0].list} 名单）`,
+      });
+    }
+  }
+  const providerName = pickProvider(!!roleFilter);
+
+  // 显式收窄但 provider 不支持 toolFilter：明确报错，绝不静默忽略或回退到非子智能体路径。
+  if (roleFilter && !providerName && toolFilterBlocked.length > 0) {
+    const source = roleTools.filter
+      ? `助手 "${role}" 的 tools_allow / tools_deny 名单` + (toolFilter ? "（叠加插件 subagentTools）" : "")
+      : "subagentTools";
+    return {
+      ok: false, role, model: modelLabel, duration_s: (Date.now() - started) / 1000,
+      text: `【${meta.name}】${source}要求在配置里收窄工具，但当前 provider "${toolFilterBlocked[0]}" ` +
+        `不支持 toolFilter；请改用支持它的进程内 provider、清空该助手的工具名单，或把 subagentTools 设回 "inherit-all"。`,
     };
   }
 
   // 首选：进程内子智能体，可指定模型与人格，且继承调用方工作区
   if (providerName && ctx.subagents && exec.agent) {
     let run;
+    // 输出风格：三项都没设置时 stylePrefix 是空串，下面的提示与改动前逐字节相同（一个字都不加）。
+    const stylePrefix = stylePromptPrefix(meta);
     const startReq = {
       parent: exec.agent,
       label: `BYK ${role}`,
       // 任务说明后追加工具复用约定（见 SUBAGENT_TOOL_REUSE）；不抄任何工具清单。
-      prompt: [{ type: "text", text: `${promptText}\n\n${SUBAGENT_TOOL_REUSE}` }],
+      // 只有真的配了工具名单时才追加名单约定（默认路径的 prompt 逐字节不变）。
+      prompt: [{ type: "text", text: applyStylePrefix(stylePrefix, `${promptText}\n\n${SUBAGENT_TOOL_REUSE}` +
+        (roleFilter ? toolPolicyNote(role, meta, roleFilter) : "")) }],
       agentOptions: route.reasoningEffort === undefined
         ? { provider: route.provider, model: route.model }
         : { provider: route.provider, model: route.model, reasoningEffort: route.reasoningEffort },
@@ -943,8 +1065,8 @@ function apply(ctx, config) {
       persona: route.persona || meta.persona_subagent || meta.persona,
       signal: exec.signal,
     };
-    // 默认路径（inherit-all）载荷逐字节不变：不设 toolFilter，继承父会话全部工具。
-    if (toolFilter) startReq.toolFilter = toolFilter;
+    // 默认路径（inherit-all 且助手没配名单）载荷逐字节不变：不设 toolFilter，继承父会话全部工具。
+    withToolFilter(startReq, roleFilter);
     try {
       run = await ctx.subagents.start(providerName, startReq);
     } catch (err) {
@@ -956,6 +1078,15 @@ function apply(ctx, config) {
     }
     try {
       const result = await run.result;
+      // SubagentResult 本身**没有** usage 字段（只有 output/structured/diagnostic/stopReason）；
+      // 真实 token 用量在子会话的 assistant/message 事件 data.usage 上，必须经
+      // run.localAgent.session 读（见 lib/usage.js 顶部注释）。拿不到就如实记「无法测量」。
+      const usage = usageFromSession(run && run.localAgent ? run.localAgent.session : undefined);
+      const settle = settleRoleUsage({
+        path: usageFile, date: usageDay, role: role,
+        provider: route.provider, model: route.model,
+        usage: usage, maxOutputTokens: limits.maxOutputTokens,
+      });
       // SubagentResult.output 是 ContentBlock[]，不是字符串 —— 必须把 text 块拼起来。
       const blocks = Array.isArray(result && result.output) ? result.output : [];
       const out = blocks
@@ -978,10 +1109,18 @@ function apply(ctx, config) {
       if (!out) {
         return {
           ok: false, role, model: modelLabel, duration_s: dur,
-          text: `${head}\n（助手没有产出任何文本${stop ? `；stopReason=${stop}` : ""}）${warn}`,
+          text: `${head}\n（助手没有产出任何文本${stop ? `；stopReason=${stop}` : ""}）` +
+            (settle.overLimit ? `\n${settle.text}` : "") + settle.note + warn,
         };
       }
-      return { ok: true, role, model: modelLabel, duration_s: dur, text: `${head}\n\n${out}${warn}` };
+      // 单次输出超限：明确报出上限与实测值（不静默截断），产出照常完整返回。
+      if (settle.overLimit) {
+        return {
+          ok: false, role, model: modelLabel, duration_s: dur,
+          text: `${head}\n${settle.text}\n\n${out}${settle.note}${warn}`,
+        };
+      }
+      return { ok: true, role, model: modelLabel, duration_s: dur, text: `${head}\n\n${out}${settle.note}${warn}` };
     } finally {
       try { await run.dispose?.(); } catch { /* 忽略 */ }
     }

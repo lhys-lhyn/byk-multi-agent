@@ -210,7 +210,7 @@ def _cmd_set_model(args: argparse.Namespace) -> int:
 
     if not args.model and not args.provider and not args.reset:
         print("没给 --model / --provider / --reset，什么也没改。")
-        print("示例：byk set-model --role vision --model mimo-v2.6 --provider xiaomi")
+        print("示例：byk set-model --role vision --model mimo-v2.6-flash --provider xiaomi")
         return 2
     try:
         if args.reset:

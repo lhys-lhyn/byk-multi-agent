@@ -31,6 +31,15 @@ def _default_dsh_bin() -> Path:
         )
     except RuntimeError:
         pass
+    # 2026-10-31 修复：DSH 迁到 C:\coding\DSH 之后，全局 npm 路径
+    # C:\Users\<user>\AppData\Roaming\npm\node_modules\@deepseek-ai\dsh 已不存在，
+    # 导致 byk_role/byk_plan 走进程外回退时 node 直接 MODULE_NOT_FOUND。
+    # 这里补两条本机可达的入口；BYK_DSH_BIN 环境变量仍然优先。
+    for extra in (os.environ.get("DSH_HOME"), r"C:\coding\DSH Home"):
+        if extra:
+            candidates.append(
+                Path(extra) / "dsh-browser" / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+            )
     for cand in candidates:
         if cand.exists():
             return cand
@@ -71,28 +80,28 @@ class RoleSetting:
 #: **成本纪律（用户明确要求）：所有用到 deepseek 的地方一律用 flash。**
 #: deepseek-v4-pro 已进 `forbidden_models`，代码层面封死，不是靠自觉。
 DEFAULT_ROLES: dict[str, RoleSetting] = {
-    # —— 用户指定：任务助手与科研助手走小米 mimo-v2.6 ——
+    # —— 用户指定：任务助手与科研助手走小米 mimo-v2.6-flash ——
     # 注意：xiaomi 路由实测返回 401 Invalid API Key。密钥修好前，
     # run_agent 会自动回退到 fallback 并在结果里标注"发生了回退"，不会让流程瘫痪。
-    "task": RoleSetting("task", "mimo-v2.6", "xiaomi", "workspace-write", 1800),
+    "task": RoleSetting("task", "mimo-v2.6-flash", "xiaomi", "workspace-write", 1800),
     # 用户指定：科研助手固定用 mimo-v2.6-pro（不跟随峰谷），并按角色开白名单越过全局禁用。
     "research": RoleSetting(
         "research", "mimo-v2.6-pro", "xiaomi", "workspace-write", 2700,
         allow_forbidden_models=["mimo-v2.6-pro"],
     ),
 
-    # —— 用户指定：视觉助手与音频助手走 mimo-v2.6 ——
-    # mimo-v2.6 在 pi-ai 模型清单里声明了 [text, image]，因此一旦该路由可用，
+    # —— 用户指定：视觉助手与音频助手走 mimo-v2.6-flash ——
+    # mimo-v2.6-flash 在 pi-ai 模型清单里声明了 [text, image]，因此一旦该路由可用，
     # 视觉助手会自动从"OCR 兜底"升级为**直读原图**（read_image 只在模型声明 image 时可用）。
-    "vision": RoleSetting("vision", "mimo-v2.6", "xiaomi", "workspace-write", 1800),
-    "audio": RoleSetting("audio", "mimo-v2.6", "xiaomi", "workspace-write", 1200),
+    "vision": RoleSetting("vision", "mimo-v2.6-flash", "xiaomi", "workspace-write", 1800),
+    "audio": RoleSetting("audio", "mimo-v2.6-flash", "xiaomi", "workspace-write", 1200),
 
     # —— 用到 deepseek 的角色：一律 flash ——
     # 代码助手权限最大（danger-full-access），但模型仍用 flash；
     # 如果将来确实需要更强的模型，请在 config.json 里显式指定**非禁用**的模型。
     "code": RoleSetting("code", "deepseek-v4-flash", "deepseek-official", "danger-full-access", 3600),
-    # 用户指定：文件助手也走 mimo-v2.6
-    "file": RoleSetting("file", "mimo-v2.6", "xiaomi", "workspace-write", 1800),
+    # 用户指定：文件助手也走 mimo-v2.6-flash
+    "file": RoleSetting("file", "mimo-v2.6-flash", "xiaomi", "workspace-write", 1800),
     "search": RoleSetting("search", "deepseek-v4-flash", "deepseek-official", "workspace-write", 1800),
 }
 
@@ -121,7 +130,7 @@ class AppConfig:
     #: 关掉它则退回「抽帧 OCR + 音轨转写」。见 byk/video_ai.py。
     direct_video: bool = True
     #: 直接看视频所用的模型
-    video_model: str = "mimo-v2.6"
+    video_model: str = "mimo-v2.6-flash"
     #: **禁用模型名单。代码级强制，不是靠自觉。**
     #:
     #: 用户明确要求：严禁使用 deepseek-v4-pro。任何地方（config.json、set-model、

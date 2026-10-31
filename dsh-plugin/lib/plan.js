@@ -56,6 +56,13 @@ export const PLAN_INSTRUCTION = [
   "  把选定的方案连同它的 value/confidence 写进后续步骤的 task；判完就把结论写进计划，不要留「待定」。",
   "- 纯事实查证、纯执行（跑命令 / 跑测试）的步骤不需要判断，别为了凑格式硬加。",
   "- 上面那个 JSON 结构不变：不新增键、不改字段名，仍然只输出一个 JSON 对象。",
+  "",
+  "不可分割产物（硬性要求，违反即计划错误）：",
+  "- 一份文件、一段音频、一段视频、一个 PDF、一个数据集，都只能对应一个子任务。",
+  "- 禁止按时间、页码、章节、段落把它切成多个子任务交给同一个助手；也禁止在 task 里写「切成 N 段分别处理」「逐段调用助手」。",
+  "- 文件大不是拆任务的理由：执行助手在一次调用内部自己分段处理（语音助手已支持长音频自动分段转写）。",
+  "- 只有产物本身就是 N 个互不相关的独立文件、且每个处理方式不同时，才允许拆成多个步骤，并在 task 里列出文件清单。",
+  "- 规划时先数一遍：计划里有几个步骤是同一份产物？大于 1 就说明拆错了，合并成一步。",
 ].join("\n");
 
 function tryJson(s) {
@@ -165,6 +172,11 @@ export function normalizePlan(input, options) {
     const before = s.depends_on.length;
     s.depends_on = [...new Set(s.depends_on.filter((d) => d !== s.id && ids.has(d)))];
     if (s.depends_on.length !== before) problems.push("步骤 " + s.id + " 的依赖里有未知或自引用项，已忽略。");
+  }
+  const mediaSteps = steps.filter((s) => s.role === "audio");
+  if (mediaSteps.length > 1) {
+    problems.push("计划里有 " + mediaSteps.length + " 个语音助手步骤：同一段音频只应调用一次语音助手，长音频由助手在一次调用内部自动分段。已保留第一步，其余降级为 task 以免重复计费。");
+    for (const s of mediaSteps.slice(1)) s.role = "task";
   }
   const cyclic = findCycles(steps);
   if (cyclic.length) {

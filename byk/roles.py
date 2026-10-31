@@ -11,10 +11,10 @@ from dataclasses import dataclass
 #: 声明支持 image 输入的路由，以及**实测**可用性。
 #: 实测记录（2026-09-20）：xiaomi 直读图片成功；zai=429 余额不足；minimax-cn=402 余额不足。
 IMAGE_ROUTES: list[dict] = [
-    {"provider": "xiaomi", "model": "mimo-v2.6", "usable": True,
+    {"provider": "xiaomi", "model": "mimo-v2.6-flash", "usable": True,
      "note": "实测可用，已启用直读原图"},
-    {"provider": "xiaomi", "model": "mimo-v2-omni", "usable": True,
-     "note": "同路由，同样声明 image 输入"},
+    {"provider": "xiaomi", "model": "mimo-v2-omni", "usable": False,
+     "note": "2026-10-31 实测上游 /v1/models 无此 id，保留记录但不启用"},
     {"provider": "zai", "model": "glm-5v-turbo", "usable": False, "note": "429 余额不足"},
     {"provider": "minimax-cn", "model": "MiniMax-M3", "usable": False, "note": "402 余额不足"},
 ]
@@ -133,7 +133,7 @@ VISION_PERSONA = (
 系统已经把提取结果放在同目录下的 EXTRACT.md 里，其中可能包含：
 - **图片**：OCR 文本与图像元数据（尺寸、格式、字节数）；
 - **视频**：一节「模型直接观看视频」的完整描述（画面文字、画面内容、音频内容、时间轴），
-  由具备视频理解能力的模型（`mimo-v2.6`）直接观看整段视频（画面 + 音轨）产生；
+  由具备视频理解能力的模型（`mimo-v2.6-flash`）直接观看整段视频（画面 + 音轨）产生；
   另有一节「抽帧 OCR + 音轨转写」作为交叉校验。
 
 处理顺序：

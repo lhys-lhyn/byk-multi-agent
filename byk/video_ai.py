@@ -11,7 +11,7 @@ DSH 这条管线里**没有任何视频通路**，实测确认：
 | 附件服务准入 | 只接受 images |
 | `read_image` 支持的扩展名 | 仅 PNG/JPEG/WebP/GIF |
 
-也就是说 `mimo-v2.6` 明明能看视频，但 DSH 没有工具能把视频送进去。
+也就是说 `mimo-v2.6-flash` 明明能看视频，但 DSH 没有工具能把视频送进去。
 
 **但模型能力是真的**：实测小米 OpenAI 兼容接口接受
 
@@ -23,7 +23,7 @@ DSH 这条管线里**没有任何视频通路**，实测确认：
 
 ## 注意：目录声明 ≠ 模型能力
 
-pi-ai 的模型目录把 `mimo-v2.6` 标为 `input: ['text','image']`，没有 video。
+pi-ai 的模型目录把 `mimo-v2.6-flash` 标为 `input: ['text','image']`，没有 video。
 这个结论**只说明适配器不支持**，不代表模型不支持。判据只能是实测接口。
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 #: 实测可直读视频（画面 + 音轨）的模型
-DEFAULT_MODEL = "mimo-v2.6"
+DEFAULT_MODEL = "mimo-v2.6-flash"
 BASE_URL = "https://api.xiaomimimo.com/v1/chat/completions"
 
 #: 源文件上限。base64 会膨胀约 4/3，太大既慢又可能被服务端拒绝。
