@@ -17,7 +17,7 @@ PRECEDENTS = DATA / "precedents.json"
 CONFIG_FILE = ROOT / "config.json"
 
 #: DSH CLI 入口（进程外回退路径用）。
-#: 旧默认值 r"C:\coding\DSH Desktop\runtime\harness\..." 在换到 C:\coding\DSH 之后已不存在，
+#: 旧默认值 r"D:\coding\DSH Desktop\runtime\harness\..." 在换到 D:\coding\DSH 之后已不存在，
 #: 导致 byk_role 在拿不到进程内 provider 时直接抛 CJS loader 栈。
 #: 依次尝试：BYK_DSH_BIN -> %APPDATA%\npm\...\dsh\lib\bin.js -> ~\AppData\Roaming\npm\...
 def _default_dsh_bin() -> Path:
@@ -31,11 +31,11 @@ def _default_dsh_bin() -> Path:
         )
     except RuntimeError:
         pass
-    # 2026-10-31 修复：DSH 迁到 C:\coding\DSH 之后，全局 npm 路径
+    # 2026-10-31 修复：DSH 迁到 D:\coding\DSH 之后，全局 npm 路径
     # C:\Users\<user>\AppData\Roaming\npm\node_modules\@deepseek-ai\dsh 已不存在，
     # 导致 byk_role/byk_plan 走进程外回退时 node 直接 MODULE_NOT_FOUND。
     # 这里补两条本机可达的入口；BYK_DSH_BIN 环境变量仍然优先。
-    for extra in (os.environ.get("DSH_HOME"), r"C:\coding\DSH Home"):
+    for extra in (os.environ.get("DSH_HOME"), r"D:\coding\DSH Home"):
         if extra:
             candidates.append(
                 Path(extra) / "dsh-browser" / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"

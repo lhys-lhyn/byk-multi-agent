@@ -32,7 +32,7 @@ New-Item -ItemType Directory -Path $pluginDir -Force | Out-Null
 
 # Copy plugin files
 Write-Host "Copying plugin files..." -ForegroundColor Yellow
-$sourceDir = "C:\Projects\byk\dsh-multi-agent-plugin"
+$sourceDir = "D:\Projects\byk\dsh-multi-agent-plugin"
 
 # Copy package.json
 Copy-Item -Path "$sourceDir\package.json" -Destination $pluginDir -Force

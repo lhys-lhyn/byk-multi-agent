@@ -26,7 +26,7 @@ def probe_media(path: str) -> dict:
     if not ffprobe:
         raise ExtractError(
             "缺少 ffprobe（读取视频时长/分辨率必需）。请把 ffprobe.exe 放到 "
-            r"C:\utils\ffmpeg\bin\ 下，或设置环境变量 BYK_FFPROBE。"
+            r"D:\utils\ffmpeg\bin\ 下，或设置环境变量 BYK_FFPROBE。"
         )
     proc = run_exe(
         ffprobe,

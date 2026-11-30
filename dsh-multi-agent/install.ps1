@@ -60,7 +60,7 @@ New-Item -ItemType Directory -Path $pluginDir -Force | Out-Null
 
 # Copy plugin files
 Write-Host "Copying plugin files..." -ForegroundColor Yellow
-$sourceDir = "C:\Projects\byk\dsh-multi-agent"
+$sourceDir = "D:\Projects\byk\dsh-multi-agent"
 
 # Copy package.json
 Copy-Item -Path "$sourceDir\package.json" -Destination $pluginDir -Force
@@ -75,7 +75,7 @@ Copy-Item -Path "$sourceDir\lib" -Destination $pluginDir -Recurse -Force
 Copy-Item -Path "$sourceDir\README.md" -Destination $pluginDir -Force
 
 # Copy architecture document
-Copy-Item -Path "C:\Projects\byk\MULTI-AGENT-ARCHITECTURE.md" -Destination $pluginDir -Force
+Copy-Item -Path "D:\Projects\byk\MULTI-AGENT-ARCHITECTURE.md" -Destination $pluginDir -Force
 
 Write-Host "Plugin files copied" -ForegroundColor Green
 
@@ -150,7 +150,7 @@ Write-Host "  5. Monitor progress and report in real-time" -ForegroundColor Whit
 Write-Host "  6. Summarize results when complete" -ForegroundColor White
 Write-Host ""
 Write-Host "Or start the BYK service to use the Web interface:" -ForegroundColor Yellow
-Write-Host "  cd C:\Projects\byk" -ForegroundColor White
+Write-Host "  cd D:\Projects\byk" -ForegroundColor White
 Write-Host '  .\.venv\Scripts\python.exe -m byk --host 127.0.0.1 --port 8760' -ForegroundColor White
 Write-Host ""
 Write-Host "Then visit http://127.0.0.1:8760" -ForegroundColor Cyan
